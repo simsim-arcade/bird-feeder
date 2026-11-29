@@ -16,6 +16,8 @@ function rotateBoneWorld(bone, axis, angle) {
   bone.quaternion.copy(_pq.invert().multiply(_wq.premultiply(_q)));
   bone.updateMatrixWorld(true);
 }
+const norm = n => n.replace(/[^A-Za-z0-9]/g, '');
+function findBone(root, prefix) { let f = null; const k = norm(prefix); root.traverse(o => { if (!f && o.isBone && norm(o.name).startsWith(k)) f = o; }); return f; }
 const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 
 // 모델 파일이 있는 종만 등장. length = 부리~꼬리 길이(m), clips = 동작 이름
@@ -23,16 +25,19 @@ const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) 
 export const SPECIES = [
   {
     id: 'robin_b', name: '울새', file: 'assets/birds/robin_b.glb', length: 0.14, voice: 'robin', weight: 3,
+    beak: 'Beak_012',
     clips: { idle: 'Robin_Bird_Idle', idle2: 'Robin_Bird_Idle2', eat: 'Robin_Bird_Eat', eat2: 'Robin_Bird_Eat2', eat3: 'Robin_Bird_Eat3', hop: 'Robin_Bird_Walk', fly: 'Robin_Bird_Fly', call: 'Robin_Bird_Call' },
   },
   {
     id: 'robin', name: '울새', file: 'assets/birds/robin.glb', length: 0.14, voice: 'robin', weight: 2.5,
+    beak: 'Head.Upperpeck',
     // 먹기 동작이 없어서, 고개를 숙이는 '뛰기 준비' 동작을 쪼기로 씀
     clips: { idle: 'Bird|land_idle_A1', idle2: 'Bird|land_idle_A2', eat: 'Bird|land_hop_start', hop: 'Bird|land_hop_1', fly: 'Bird|air_fly_A0', takeoff: 'Bird|land_fly_start_A', land: 'Bird|land_fly_end_A' },
     eatSpeed: 1.5,
   },
   {
     id: 'bluebird', name: '파랑새', file: 'assets/birds/bluebird.glb', length: 0.16, voice: 'tit', weight: 2,
+    beak: 'HeadEnd_M',
     clips: { idle: 'Animation' },
     peckBones: [['Chest_M', 0.3], ['Neck_M', 0.55], ['Head_M', 0.35]],
     wingBones: ['Scapula_L', 'Scapula_R'],
@@ -79,7 +84,10 @@ class Bird {
       this.model.rotation.y = species.yaw || 0;
     }
     this.model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
-    this.root.add(this.model);
+    // 몸 기울이기(깊은 곳을 쪼을 때)용: 발을 중심으로 앞으로 숙임
+    this.tilt = new THREE.Group(); this.tilt.add(this.model); this.root.add(this.tilt);
+    this.lean = 0; this.leanT = 0;
+    this.reach = template ? template.reach : { fwd: 0.06, y: 0.01, frac: 0.5 };
     this.actions = {};
     if (template) {
       this.mixer = new THREE.AnimationMixer(this.model);
@@ -90,8 +98,7 @@ class Bird {
     this.peckBones = []; this.wingBones = [];
     if (template) {
       // 불러올 때 이름의 점(.) 등이 지워지므로 영문·숫자만 비교
-      const norm = n => n.replace(/[^A-Za-z0-9]/g, '');
-      const find = prefix => { let f = null; const k = norm(prefix); this.model.traverse(o => { if (!f && o.isBone && norm(o.name).startsWith(k)) f = o; }); return f; };
+      const find = prefix => findBone(this.model, prefix);
       for (const [name, amount] of species.peckBones || []) { const bone = find(name); if (bone) this.peckBones.push([bone, amount]); }
       for (const name of species.wingBones || []) { const bone = find(name); if (bone) this.wingBones.push(bone); }
     }
@@ -146,6 +153,7 @@ export class BirdManager {
     this.scene = scene; this.feed = feed; this.audio = audio; this.camera = camera;
     this.templates = []; this.birds = [];
     this.arrival = rand(5, 9); this.hadFood = false;
+    this.enabled = false;   // 준비 완료를 눌러야 새가 옴
     this.tmp = new THREE.Vector3(); this.tmp2 = new THREE.Vector3(); this.axisX = new THREE.Vector3(); this.axisZ = new THREE.Vector3();
   }
 
@@ -168,10 +176,51 @@ export class BirdManager {
     if (!clips.idle && gltf.animations.length) clips.idle = gltf.animations[0];
     const center = box.getCenter(new THREE.Vector3());
     const offset = new THREE.Vector3(-center.x * scale, -box.min.y * scale, -center.z * scale);
-    this.templates.push({ species, scene, scale, clips, offset });
+    const template = { species, scene, scale, clips, offset };
+    template.reach = this.measureReach(template);
+    this.templates.push(template);
+  }
+
+  // 쪼는 동작에서 부리 끝이 가장 낮게 내려가는 지점 (발 기준 앞쪽 거리 · 높이) 과 그 시점
+  measureReach(t) {
+    const model = cloneSkinned(t.scene);
+    model.scale.setScalar(t.scale); model.position.copy(t.offset);
+    const root = new THREE.Group(); root.add(model);
+    const beak = findBone(model, t.species.beak || 'Beak');
+    const fallback = { fwd: t.species.length * 0.45, y: 0.008, frac: 0.5 };
+    if (!beak) return fallback;
+    // 부리 뼈의 가장 끝 자식
+    let tip = beak, depth = 0;
+    beak.traverse(o => { let d = 0, p = o; while (p && p !== beak) { d++; p = p.parent; } if (o.isBone && d > depth) { depth = d; tip = o; } });
+    const mixer = new THREE.AnimationMixer(model);
+    const clip = t.clips.eat || t.clips.idle;
+    const speed = t.species.eatSpeed || 1;
+    mixer.clipAction(clip).play();
+    const bones = (t.species.peckBones || []).map(([n, a]) => [findBone(model, n), a]).filter(([b]) => b);
+    const v = new THREE.Vector3(), X = new THREE.Vector3(1, 0, 0);
+    let best = null;
+    const N = 48;
+    for (let i = 0; i <= N; i++) {
+      mixer.setTime(clip.duration * i / N);
+      root.updateMatrixWorld(true);
+      if (!t.clips.eat) for (const [bone, a] of bones) rotateBoneWorld(bone, X, a);
+      tip.getWorldPosition(v);
+      if (!best || v.y < best.y) best = { fwd: v.z, y: v.y, frac: i / N };
+    }
+    if (!t.clips.eat) best.frac = 0.32;            // 코드로 쪼는 경우: 0.5초 중 가장 숙인 때
+    best.len = t.clips.eat ? clip.duration / speed : 0.5;
+    best.fwd = Math.max(0.025, best.fwd + 0.004); // 부리 끝 약간 더
+    return best;
   }
 
   get count() { return this.birds.length; }
+
+  // 준비 완료 ↔ 다시 준비
+  setActive(on) {
+    this.enabled = on;
+    if (on) { this.arrival = rand(2.5, 5); this.hadFood = true; }
+    else for (const b of this.birds) if (b.state !== 'fly_out') this.flyAway(b, false);
+  }
 
   // 착지할 자리: 먹이 있는 그릇 옆 난간
   landingSpot(size) {
@@ -233,56 +282,98 @@ export class BirdManager {
     return Math.max(-1, Math.min(1, this.tmp2.x * 0.9));
   }
 
-  // 먹을 알갱이와 서 있을 자리 고르기
+  // 먹을 것(알갱이 또는 물)과 서 있을 자리 고르기.
+  // 서는 자리 = 부리 끝이 쪼는 순간 닿는 곳이 정확히 먹이 위가 되도록 (reach.fwd 만큼 뒤)
   chooseMeal(b) {
-    // 물 마시기: 물이 있으면 가끔 (먹이가 없으면 자주)
-    const wet = this.feed.dishes.filter(d => d.water && d.water.volume > 4e-6 && d.water.r > 0.01);
-    const hasFood = this.feed.totalFood() > 0;
+    const feed = this.feed, fwd = b.reach.fwd;
+    const wet = feed.dishes.filter(d => d.water && d.water.volume > 4e-6 && d.water.r > 0.012);
+    const hasFood = feed.totalFood() > 0;
+    let dish = null, target = null, drink = false;
     if (wet.length && (!hasFood || Math.random() < 0.28) && !b.drank) {
-      const dish = wet.reduce((a, c) => (Math.hypot(c.x - b.pos.x, c.z - b.pos.z) < Math.hypot(a.x - b.pos.x, a.z - b.pos.z) ? c : a));
-      const dx = b.pos.x - dish.x, dz = b.pos.z - dish.z, len = Math.hypot(dx, dz) || 1;
-      const stand = dish.deep
-        ? new THREE.Vector3(dish.x + dx / len * dish.profile.rimR, dish.y + dish.profile.rimY, dish.z + dz / len * dish.profile.rimR)
-        : new THREE.Vector3(dish.x + dx / len * (dish.R + 0.012), 0, dish.z + dz / len * (dish.R + 0.012));
-      if (!dish.deep) stand.y = this.feed.surface(stand.x, stand.z).y;
-      b.meal = { drink: true, dish, stand, grain: { x: dish.x, z: dish.z, state: 'water' }, sips: Math.round(rand(3, 7)) };
-      b.drank = true;
-      b.hops = Math.ceil(Math.hypot(stand.x - b.pos.x, stand.z - b.pos.z) / (0.065 * b.size));
-      b.state = b.hops ? 'hop_wait' : 'eat_start'; b.timer = rand(0.05, 0.3);
-      return true;
-    }
-    const options = [];
-    for (const d of this.feed.dishes) if (d.count > 0) options.push({ d, dist: Math.hypot(d.x - b.pos.x, d.z - b.pos.z) });
-    options.sort((a, c) => a.dist - c.dist);
-    let grain = null, dish = null;
-    if (options.length) {
-      dish = (options.length > 1 && Math.random() < 0.25) ? options[1].d : options[0].d;
-      grain = dish.topGrainNear(b.pos.x, b.pos.z, 2);
-    } else if (this.feed.railGrains.length) {
-      grain = this.feed.railGrains.reduce((best, g) => (Math.hypot(g.x - b.pos.x, g.z - b.pos.z) < Math.hypot(best.x - b.pos.x, best.z - b.pos.z) ? g : best));
-    }
-    if (!grain) return false;
-    const reach = 0.05 * b.size;
-    const stand = new THREE.Vector3();
-    if (dish && dish.deep) {
-      // 깊은 그릇: 테두리에 올라섬
-      const dx = b.pos.x - dish.x, dz = b.pos.z - dish.z, len = Math.hypot(dx, dz) || 1;
-      stand.set(dish.x + dx / len * dish.profile.rimR, dish.y + dish.profile.rimY, dish.z + dz / len * dish.profile.rimR);
+      dish = wet.reduce((a, c) => (Math.hypot(c.x - b.pos.x, c.z - b.pos.z) < Math.hypot(a.x - b.pos.x, a.z - b.pos.z) ? c : a));
+      drink = true; b.drank = true;
     } else {
-      const dx = grain.x - b.pos.x, dz = grain.z - b.pos.z, len = Math.hypot(dx, dz) || 1;
-      const sx = grain.x - dx / len * reach, sz = grain.z - dz / len * reach;
-      stand.set(sx, this.feed.surface(sx, sz).y, sz);
+      const options = feed.dishes.filter(d => d.count > 0).sort((p, q) => Math.hypot(p.x - b.pos.x, p.z - b.pos.z) - Math.hypot(q.x - b.pos.x, q.z - b.pos.z));
+      if (options.length) dish = (options.length > 1 && Math.random() < 0.25) ? options[1] : options[0];
+      else if (feed.railGrains.length) target = feed.railGrains.reduce((best, g) => (Math.hypot(g.x - b.pos.x, g.z - b.pos.z) < Math.hypot(best.x - b.pos.x, best.z - b.pos.z) ? g : best));
+      else return false;
     }
-    b.meal = { grain, dish, stand };
-    b.hops = Math.max(0, Math.ceil(Math.hypot(stand.x - b.pos.x, stand.z - b.pos.z) / (0.065 * b.size)));
-    b.state = b.hops ? 'hop_wait' : 'eat_start';
-    b.timer = rand(0.05, 0.3);
+    const stand = new THREE.Vector3();
+    if (dish) {
+      // 그릇 가장자리 중 새가 있는 쪽
+      const ox = b.pos.x - dish.x, oz = b.pos.z - dish.z, ol = Math.hypot(ox, oz) || 1, ux = ox / ol, uz = oz / ol;
+      if (drink || dish.deep) {
+        // 테두리(깊은 그릇) 또는 그릇 바로 바깥(얕은 그릇)에 서서 안쪽으로 고개를 뻗음
+        const edge = dish.deep ? dish.profile.rimR : dish.R + 0.006;
+        stand.set(dish.x + ux * edge, dish.deep ? dish.y + dish.profile.rimY : 0, dish.z + uz * edge);
+        if (!dish.deep) stand.y = feed.surface(stand.x, stand.z).y;
+        const bx = stand.x - ux * fwd, bz = stand.z - uz * fwd;   // 부리가 닿는 곳
+        if (drink) target = { x: bx, z: bz, y: dish.y + dish.water.y, water: true, state: 'water' };
+        else target = dish.topGrainNear(bx, bz, fwd * 0.9);
+        if (!target && !drink) {
+          // 닿는 곳에 없으면 그릇 안 가장 가까운 알갱이 쪽 테두리로
+          const g = dish.topGrainNear(b.pos.x, b.pos.z, 2);
+          if (!g) return false;
+          const gx = g.x - dish.x, gz = g.z - dish.z, gl = Math.hypot(gx, gz) || 1;
+          const sx = dish.x + gx / gl * edge, sz = dish.z + gz / gl * edge;
+          stand.set(sx, dish.deep ? stand.y : feed.surface(sx, sz).y, sz);
+          target = g;
+        }
+      } else {
+        target = dish.topGrainNear(b.pos.x, b.pos.z, 2);
+        if (!target) return false;
+      }
+    }
+    if (!stand.lengthSq() || (dish && !dish.deep && !drink)) {
+      // 얕은 그릇 · 난간: 먹이에서 부리 길이만큼 떨어져 섬
+      const dx = target.x - b.pos.x, dz = target.z - b.pos.z, len = Math.hypot(dx, dz) || 1;
+      const sx = target.x - dx / len * fwd, sz = target.z - dz / len * fwd;
+      stand.set(sx, feed.surface(sx, sz).y, sz);
+    }
+    b.meal = { grain: target, dish, stand, drink, sips: Math.round(rand(3, 7)) };
+    b.state = 'hop_wait'; b.timer = rand(0.05, 0.3);
     return true;
+  }
+
+  startPeck(b) {
+    b.state = 'eat'; b.peckPhase = 0;
+    const name = b.has('eat2') && Math.random() < 0.3 ? 'eat2' : 'eat';
+    // 동작을 처음부터 다시 틀어 부리가 내려가는 순간과 먹는 순간을 맞춤
+    if (b.actions[name] && b.current === b.actions[name]) b.actions[name].time = 0;
+    b.peckLen = b.play(name, { fade: 0.08, speed: b.species.eatSpeed || 1 });
+    b.timer = b.peckLen * b.reach.frac;
+  }
+
+  nearness(p) { return Math.min(1.8, 0.6 / Math.max(0.15, this.camera.position.distanceTo(p))); }
+
+  // 깊은 그릇은 밟지 않고 뛰어넘음: 다음 착지점과 필요한 점프 높이
+  planHop(b, s) {
+    const feed = this.feed;
+    const dx = s.x - b.pos.x, dz = s.z - b.pos.z, dist = Math.hypot(dx, dz);
+    const ux = dx / (dist || 1), uz = dz / (dist || 1);
+    let len = Math.min(dist, 0.065 * b.size);
+    let height = 0.026 * b.size;
+    for (const d of feed.dishes) {
+      const cx = d.x - b.pos.x, cz = d.z - b.pos.z, along = cx * ux + cz * uz, side = Math.abs(cx * uz - cz * ux);
+      if (along < -d.R || along > dist + d.R || side > d.R + 0.02) continue;
+      const top = d.y + d.profile.rimY + 0.02;
+      const target = d === b.meal.dish;
+      // 가는 길에 다른 깊은 그릇이 있으면 반대편까지 한 번에
+      if (!target && d.deep && along > 0) {
+        const over = Math.min(dist, along + Math.sqrt(Math.max(0, (d.R + 0.03) ** 2 - side * side)));
+        if (over > len) len = over;
+      }
+      if (along < len + d.R) height = Math.max(height, top - Math.max(b.pos.y, s.y) + 0.01);
+    }
+    const last = len >= dist - 1e-4;
+    const tx = b.pos.x + ux * len, tz = b.pos.z + uz * len;
+    return { to: new THREE.Vector3(tx, last ? s.y : feed.surface(tx, tz).y, tz), height, len, last };
   }
 
   update(dt, wind = 0) {
     const food = this.feed.totalFood();
-    if (food > 0) {
+    const wet = this.feed.dishes.some(d => d.water && d.water.volume > 4e-6);
+    if (this.enabled && (food > 0 || wet)) {
       if (!this.hadFood) { this.hadFood = true; this.arrival = rand(4, 9); }
       this.arrival -= dt;
       const maxBirds = Math.min(4, 1 + Math.floor(food / 45));
@@ -300,6 +391,8 @@ export class BirdManager {
       this.step(b, dt);
       b.root.position.copy(b.pos);
       b.root.rotation.y = b.heading;
+      b.lean += ((b.state === 'eat' || b.state === 'eat_start' ? b.leanT : 0) - b.lean) * (1 - Math.exp(-dt * 8));
+      b.tilt.rotation.x = b.lean;
       if (b.mixer) { for (const [bone, q] of b.boneBase) bone.quaternion.copy(q); b.mixer.update(dt); this.overlay(b, dt); }
       else this.animateProcedural(b, dt);
       if (b.state === 'gone') { this.scene.remove(b.root); this.birds.splice(i, 1); }
@@ -332,77 +425,94 @@ export class BirdManager {
         break;
       }
       case 'perch':
-        b.timer -= dt;
+        b.timer -= dt; b.leanT = 0;
         if (b.timer <= 0) { if (!this.chooseMeal(b)) { b.timer = rand(1, 2); if (feed.totalFood() === 0 && Math.random() < 0.5) this.flyAway(b); } }
         break;
       case 'hop_wait':
-        b.timer -= dt;
+        b.timer -= dt; b.leanT = 0;
         if (b.timer <= 0) {
-          if (!b.meal || b.meal.grain.state === 'gone') { b.state = 'perch'; b.timer = 0.2; break; }
-          const s = b.meal.stand, dx = s.x - b.pos.x, dz = s.z - b.pos.z, dist = Math.hypot(dx, dz);
-          const len = Math.min(dist, 0.065 * b.size);
-          b.hopFrom = b.pos.clone();
-          const tx = b.pos.x + dx / (dist || 1) * len, tz = b.pos.z + dz / (dist || 1) * len;
-          const last = len >= dist - 1e-4;
-          b.hopTo = new THREE.Vector3(tx, last ? s.y : feed.surface(tx, tz).y, tz);
-          b.heading = Math.atan2(dx, dz);
-          b.state = 'hop'; b.t = 0; b.hopDur = 0.15 + 0.05 * b.size;
+          const m = b.meal;
+          if (!m || (!m.drink && m.grain.state === 'gone')) { b.state = 'perch'; b.timer = 0.2; break; }
+          const s = m.stand;
+          if (Math.hypot(s.x - b.pos.x, s.z - b.pos.z) < 0.004 && Math.abs(s.y - b.pos.y) < 0.004) { b.state = 'eat_start'; b.timer = rand(0.1, 0.3); break; }
+          const hop = this.planHop(b, s);
+          b.hopFrom = b.pos.clone(); b.hopTo = hop.to; b.hopH = hop.height;
+          b.heading = Math.atan2(hop.to.x - b.pos.x, hop.to.z - b.pos.z);
+          b.state = 'hop'; b.t = 0; b.hopDur = 0.13 + hop.len * 0.9 + hop.height * 1.5;
           if (b.has('hop')) b.play('hop', { fade: 0.08, speed: 1.4 });
+          // 높이 뛰면 날개를 살짝 퍼덕
+          if (hop.height > 0.05) this.audio?.flap(this.pan(b.pos), 3, 18, 0.25);
         }
         break;
       case 'hop': {
         b.t += dt / b.hopDur;
         const t = Math.min(1, b.t);
         b.pos.lerpVectors(b.hopFrom, b.hopTo, t);
-        b.pos.y += Math.sin(t * Math.PI) * 0.028 * b.size;
+        b.pos.y += Math.sin(t * Math.PI) * b.hopH;
         if (t >= 1) {
+          b.pos.copy(b.hopTo);
           const s = b.meal.stand;
-          if (Math.hypot(s.x - b.pos.x, s.z - b.pos.z) < 0.005) { b.state = 'eat_start'; b.timer = rand(0.1, 0.4); b.play('idle', { fade: 0.1 }); }
-          else { b.state = 'hop_wait'; b.timer = rand(0.04, 0.25); }
+          if (Math.hypot(s.x - b.pos.x, s.z - b.pos.z) < 0.004) { b.state = 'eat_start'; b.timer = rand(0.1, 0.35); b.play('idle', { fade: 0.1 }); }
+          else { b.state = 'hop_wait'; b.timer = rand(0.04, 0.22); }
         }
         break;
       }
       case 'eat_start': {
         b.timer -= dt;
         const g = b.meal.grain;
-        b.heading = lerpAngle(b.heading, Math.atan2(g.x - b.pos.x, g.z - b.pos.z), Math.min(1, dt * 10));
-        if (b.timer <= 0) { b.state = 'eat'; b.peckPhase = 0; b.peckLen = b.play(pick(['eat', 'eat', b.has('eat2') ? 'eat2' : 'eat', b.has('eat3') ? 'eat3' : 'eat']), { fade: 0.12, speed: b.species.eatSpeed || 1 }); b.timer = b.peckLen * 0.55; }
+        b.heading = lerpAngle(b.heading, Math.atan2(g.x - b.pos.x, g.z - b.pos.z), Math.min(1, dt * 12));
+        // 부리가 먹이 높이까지 닿도록 몸을 숙이는 정도
+        const gy = g.water ? (b.meal.dish.y + (b.meal.dish.water?.y || 0)) : g.y;
+        const need = b.pos.y + b.reach.y - gy;
+        b.leanT = need > 0.003 ? Math.min(0.85, Math.asin(Math.min(1, need / Math.max(0.03, b.reach.fwd)))) : 0;
+        if (b.timer <= 0) this.startPeck(b);
         break;
       }
       case 'eat': {
         b.timer -= dt;
         if (b.timer > 0) break;
-        // 부리 앞의 알갱이 하나 먹기
-        const beak = this.tmp.set(b.pos.x + Math.sin(b.heading) * 0.055 * b.size, 0, b.pos.z + Math.cos(b.heading) * 0.055 * b.size);
         const meal = b.meal;
+        const pan = this.pan(b.pos), near = this.nearness(b.pos);
         if (meal.drink) {
           // 한 모금: 물이 줄고 잔물결 + '퐁'
           if (!meal.dish.water || meal.dish.water.volume <= 0) { b.state = 'perch'; b.timer = 0.3; b.play('idle'); break; }
           this.water?.add(meal.dish, -SIP); this.water?.disturb(meal.dish, 0.35);
-          this.audio?.plip(this.pan(b.pos), 0.7);
+          this.audio?.plip(pan, 0.7);
+          this.audio?.sip(pan, near);
           if (--meal.sips <= 0) { b.state = 'perch'; b.timer = rand(0.4, 1.2); b.play('idle', { fade: 0.2 }); break; }
-          // 새는 물을 머금고 고개를 들어 삼킴
-          b.state = 'look'; b.timer = rand(0.5, 1.0); b.play('idle', { fade: 0.15 });
+          // 물을 머금고 고개를 들어 삼킴
+          b.state = 'look'; b.timer = rand(0.5, 1.0); b.leanT = 0; b.play('idle', { fade: 0.15 });
           break;
         }
-        let g = meal.dish ? meal.dish.topGrainNear(beak.x, beak.z, 0.05 * b.size) : null;
-        if (!g && meal.grain.state === 'rail' && Math.hypot(meal.grain.x - beak.x, meal.grain.z - beak.z) < 0.06 * b.size) g = meal.grain;
+        // 부리 끝이 닿은 곳의 알갱이
+        const c = Math.cos(b.lean);
+        const bx = b.pos.x + Math.sin(b.heading) * b.reach.fwd * c, bz = b.pos.z + Math.cos(b.heading) * b.reach.fwd * c;
+        const r = 0.022 * b.size;
+        let g = meal.dish ? meal.dish.topGrainNear(bx, bz, r) : null;
+        if (!g) for (const rg of feed.railGrains) if (Math.hypot(rg.x - bx, rg.z - bz) < r) { g = rg; break; }
         if (g) {
           const surf = feed.surface(g.x, g.z);
+          const tone = g.type.tone;
           feed.eat(g); b.eaten++;
-          this.audio?.peck(surf.sound === 'grain' ? (meal.dish ? meal.dish.sound : 'rail') : surf.sound, this.pan(b.pos));
+          this.audio?.peck(surf.sound === 'grain' ? (meal.dish ? meal.dish.sound : 'rail') : surf.sound, pan, near * 0.7);
+          this.audio?.munch(tone, pan, near, b.size);
         }
         if (b.eaten >= b.appetite) { this.flyAway(b); break; }
-        if (!g) { b.state = 'perch'; b.timer = rand(0.2, 0.6); b.play('idle'); break; }
-        if (Math.random() < 0.18) {
-          b.state = 'look'; b.timer = rand(0.6, 1.8); b.play(b.has('idle2') && Math.random() < 0.5 ? 'idle2' : 'idle', { fade: 0.15 });
-          if (Math.random() < 0.25) { this.audio?.song(b.species.voice, this.pan(b.pos), 0.035, this.audio.near); if (b.has('call')) b.play('call', { fade: 0.1 }); }
-        } else b.timer = b.peckLen * rand(0.8, 1.2);
+        if (!g) { b.state = 'perch'; b.timer = rand(0.1, 0.3); b.leanT = 0; break; }   // 다음 알갱이 쪽으로 다시 자리 잡기
+        // 다음 알갱이도 부리 닿는 곳에 있으면 계속 쪼고, 아니면 자리 옮김
+        const next = meal.dish ? meal.dish.topGrainNear(bx, bz, r * 1.3) : null;
+        if (!next) { b.state = 'perch'; b.timer = rand(0.15, 0.4); b.leanT = 0; break; }
+        meal.grain = next;
+        if (Math.random() < 0.2) {
+          b.state = 'look'; b.timer = rand(0.6, 1.6); b.leanT = 0;
+          b.play(b.has('idle2') && Math.random() < 0.5 ? 'idle2' : 'idle', { fade: 0.15 });
+          if (Math.random() < 0.25) { this.audio?.song(b.species.voice, pan, 0.035, this.audio.near); if (b.has('call')) b.play('call', { fade: 0.1 }); }
+        } else b.timer = b.peckLen;
         break;
       }
       case 'look':
         b.timer -= dt;
-        if (b.timer <= 0) { b.state = 'eat'; b.peckPhase = 0; b.peckLen = b.play('eat', { fade: 0.12, speed: b.species.eatSpeed || 1 }); b.timer = b.peckLen * 0.55; }
+        if (b.timer <= 0) { b.state = 'eat_start'; b.timer = 0.12; }
         break;
       default: break;
     }

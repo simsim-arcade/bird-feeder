@@ -190,13 +190,72 @@ export class AudioEngine {
     this.click(t, 0.012, 2500, 1, 0.06 * size, pan);
   }
 
-  // 부리로 쪼는 소리
-  peck(sound, pan) {
-    const t = this.ctx.currentTime;
-    const f = { glass: 4200, ceramic: 3000, plastic: 1900, wood: 1200, rail: 900 }[sound] || 2500;
-    if (sound === 'glass' || sound === 'ceramic') this.ring(t, f, 0.06, 0.035, pan);
-    this.click(t, 0.014, f, 2, 0.22, pan);
-    this.click(t + 0.002, 0.01, 5200, 1, 0.08, pan, 'highpass');
+  // 부리로 쪼는 소리 (그릇에 부리가 닿는 '톡')
+  peck(sound, pan, near = 1) {
+    const t = this.ctx.currentTime, v = Math.min(1.6, near);
+    const f = { glass: 4200, ceramic: 3000, plastic: 1900, wood: 1200, rail: 900, grain: 3600 }[sound] || 2500;
+    if (sound === 'glass' || sound === 'ceramic') this.ring(t, f, 0.06, 0.03 * v, pan);
+    this.click(t, 0.012, f, 2, 0.16 * v, pan);
+    this.click(t + 0.001, 0.006, 6500, 1, 0.07 * v, pan, 'highpass');
+  }
+
+  // 먹는 소리: 씨앗 껍질 '딱' 까고 오물오물 · 견과는 '와작' · 건포도는 말랑
+  munch(tone = {}, pan, near = 1, size = 1) {
+    const t0 = this.ctx.currentTime + 0.05, v = Math.min(1.6, near) * 0.9;
+    const { click = 0.8, pitch = 1, weight = 1, soft = 0 } = tone;
+    if (soft > 0.5) {
+      for (let i = 0; i < 3; i++) this.click(t0 + i * rand(0.07, 0.1), 0.035, rand(500, 800), 1.5, 0.07 * v, pan, 'bandpass', this.near);
+      return;
+    }
+    // 껍질/알갱이 깨지는 '딱' (단단할수록 또렷, 클수록 낮게)
+    const crack = rand(2600, 4200) * pitch / Math.sqrt(weight);
+    this.click(t0, 0.006, crack, 2.5, 0.28 * click * v, pan, 'bandpass', this.near);
+    this.click(t0 + 0.004, 0.012, crack * 0.6, 1.2, 0.12 * v, pan, 'bandpass', this.near);
+    // 오물오물: 작은 바삭임 몇 번 (견과는 더 여러 번 · 묵직하게)
+    const chews = Math.round(rand(2, 3) + weight * 1.5);
+    let t = t0 + rand(0.06, 0.09);
+    for (let i = 0; i < chews; i++) {
+      const n = 2 + Math.floor(Math.random() * 3);
+      for (let k = 0; k < n; k++) this.click(t + k * rand(0.004, 0.01), 0.008, rand(1800, 4500) * pitch / Math.sqrt(weight), 1.3, rand(0.04, 0.09) * v * (1 - i / chews * 0.5), pan, 'bandpass', this.near);
+      t += rand(0.07, 0.12) * (0.8 + size * 0.2);
+    }
+  }
+
+  // 물 마시는 소리: 부리를 담갔다 빼며 '쪽'
+  sip(pan, near = 1) {
+    const t = this.ctx.currentTime + 0.03, v = Math.min(1.6, near);
+    this.bloop(t, rand(900, 1300), 0.04 * v, pan, 0.03);
+    this.click(t + 0.03, 0.02, 1500, 3, 0.05 * v, pan, 'bandpass', this.near);
+  }
+
+  // 그릇을 내려놓을 때 '달그락': 바닥에 닿고 몇 번 잦아드는 덜컥임
+  clatter(material, pan, near = 1, lift = false) {
+    const t0 = this.ctx.currentTime, v = Math.min(1.6, near);
+    const hits = lift ? 1 : Math.round(rand(3, 5));
+    let t = t0, gap = rand(0.045, 0.07), amp = lift ? 0.4 : 1;
+    for (let i = 0; i < hits; i++) {
+      const p = clamp(pan + rand(-0.05, 0.05), -1, 1), a = amp * v;
+      switch (material) {
+        case 'glass':
+          this.ring(t, rand(2600, 3400), 0.25, 0.06 * a, p);
+          this.click(t, 0.01, 5200, 2, 0.35 * a, p);
+          break;
+        case 'ceramic':
+          this.ring(t, rand(1900, 2500), 0.16, 0.06 * a, p);
+          this.click(t, 0.012, 3800, 2, 0.4 * a, p);
+          this.click(t, 0.03, 600, 2, 0.15 * a, p);
+          break;
+        case 'plastic':
+          this.click(t, 0.025, rand(1100, 1500), 3, 0.5 * a, p);
+          this.click(t, 0.05, rand(500, 650), 6, 0.3 * a, p);
+          break;
+        default: // 나무
+          this.click(t, 0.03, rand(700, 950), 3.5, 0.6 * a, p);
+          this.click(t, 0.05, rand(240, 320), 3, 0.3 * a, p);
+          this.click(t, 0.008, 3000, 1, 0.12 * a, p);
+      }
+      t += gap; gap *= rand(0.55, 0.75); amp *= rand(0.45, 0.6);
+    }
   }
 
   // 날갯짓: 짧은 바람 소리 덩어리를 빠르게 반복

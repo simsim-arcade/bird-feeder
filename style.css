@@ -37,6 +37,22 @@ h1 { margin: 0; font-size: clamp(56px, 14vw, 92px); line-height: 1; letter-spaci
 .tool i img { width: 30px; height: 26px; object-fit: contain; }
 .tool span { font-size: 11px; white-space: nowrap; color: #e6e9df; }
 
+/* 준비 완료 버튼 */
+.ready { align-self: stretch; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; min-width: 92px; padding: 8px 14px; border: 0; border-radius: 14px; background: var(--paper); color: var(--ink); font: inherit; cursor: pointer; transition: background .3s, transform .15s; }
+.ready:hover { transform: translateY(-1px); background: #fff; }
+.ready b { font-size: 15px; font-weight: 800; }
+.ready span { font-size: 11px; color: #5b6156; }
+.waiting .ready { background: rgba(255, 255, 255, .12); color: var(--paper); }
+.waiting .ready span { color: #c4cbbb; }
+/* 새를 기다리는 동안엔 그릇 · 모이 · 물 · 치우기를 접어 둠 */
+.group { transition: opacity .5s ease, max-width .6s ease; max-width: 1200px; }
+.waiting .group:not(.tools) { opacity: 0; max-width: 0; padding: 0; margin: 0; border: 0; overflow: hidden; pointer-events: none; }
+.waiting .group.tools { padding-left: 0; border-left: 0; }
+.waiting .tool[data-kind="hand"] { display: none; }
+
+.toast { position: absolute; left: 50%; top: 42%; transform: translate(-50%, 8px); margin: 0; padding: 10px 18px; border-radius: 999px; background: var(--glass); backdrop-filter: blur(8px); font-size: 14px; color: #f1f3ec; opacity: 0; transition: opacity .6s ease, transform .6s ease; pointer-events: none; white-space: nowrap; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
 /* 관찰 모드: 도구 막대는 내려가고 돌아가기 버튼만 */
 .tray, .back { transition: opacity .6s ease, transform .6s ease; }
 .back { position: absolute; left: calc(16px + env(safe-area-inset-left)); bottom: calc(18px + env(safe-area-inset-bottom)); padding: 12px 18px; border: 0; border-radius: 999px; background: var(--glass); backdrop-filter: blur(10px); color: var(--paper); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; pointer-events: auto; opacity: 0; transform: translateY(12px); pointer-events: none; }

@@ -165,6 +165,8 @@ async function init() {
 
   buildTray(jugGltf.scene);
   setupInput();
+  // 자동 테스트용 (?debug 일 때만)
+  if (new URLSearchParams(location.search).has('debug')) window.__bird = { THREE, scene, camera, feed, birds, water, cam, observe, placeDish, select, setObserve, setReady, RAIL };
   ready = true;
   startBtn.disabled = false; startBtn.textContent = '베란다로 나가기';
 }
@@ -202,6 +204,10 @@ function buildTray(jugSource) {
   const obs = toolButton('observe', 'observe', '관찰하기', null, '🔭');
   obs.addEventListener('click', () => setObserve(true), { capture: true });
   viewG.append(obs, toolButton('hand', 'hand', '치우기', null, '✋'));
+  const ready = document.createElement('button');
+  ready.className = 'ready'; ready.id = 'readyBtn'; ready.innerHTML = '<b>준비 완료</b><span>새 부르기</span>';
+  ready.addEventListener('click', () => setReady(!birds.enabled));
+  tray.append(ready);
   document.getElementById('backBtn').addEventListener('click', () => setObserve(false));
 }
 
@@ -227,6 +233,27 @@ function select(kind, id) {
   }
   pour.seen = false;
   canvas.className = (ui.kind === 'feed' || ui.kind === 'water') ? 'pour' : ui.kind === 'dish' ? 'place' : '';
+}
+
+// ── 준비 ↔ 새 기다리기 ──
+function setReady(on) {
+  if (on) {
+    const hasSomething = feed.totalFood() > 0 || feed.dishes.some(d => d.water && d.water.volume > 4e-6);
+    if (!hasSomething) { toast('그릇에 모이나 물을 담아 주세요'); return; }
+    if (ui.kind) select(ui.kind, ui.tool);
+    toast('조용히 기다리면 새가 날아와요');
+  } else toast('새들이 돌아갔어요. 그릇을 다시 채워 보세요');
+  birds.setActive(on);
+  document.body.classList.toggle('waiting', on);
+  const btn = document.getElementById('readyBtn');
+  btn.innerHTML = on ? '<b>다시 준비</b><span>그릇 채우기</span>' : '<b>준비 완료</b><span>새 부르기</span>';
+}
+
+let toastTimer = 0;
+function toast(text) {
+  const el = document.getElementById('toast');
+  el.textContent = text; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
 
 // ── 관찰 모드 ──
@@ -351,12 +378,13 @@ function placeDish(typeId, x, z) {
   water.attach(dish);
   scene.add(object);
   feed.dishes.push(dish);
-  audio?.impact(tpl.type.sound, 0.9, panOf(x, RAIL.y, z), { click: 0.5, pitch: 0.6, weight: 1.6 }, nearness(x, RAIL.y, z));
+  audio?.clatter(tpl.type.sound, panOf(x, RAIL.y, z), nearness(x, RAIL.y, z));
   birds.startle(new THREE.Vector3(x, RAIL.y, z), 0.25, 0.8);
   return dish;
 }
 
 function removeDish(dish) {
+  audio?.clatter(dish.sound, panOf(dish.x, dish.y, dish.z), nearness(dish.x, dish.y, dish.z), true);
   feed.clearDish(dish);
   scene.remove(dish.object);
   feed.dishes.splice(feed.dishes.indexOf(dish), 1);
@@ -416,7 +444,7 @@ function setupInput() {
       if (observe.on) { observe.bird = bird; pointer.mode = 'none'; return; }
       birds.flyAway(bird, true); pointer.mode = 'none'; return;
     }
-    if (observe.on) return;
+    if (observe.on || birds.enabled) return;
     const hit = ray.ray.intersectPlane(pourPlane, new THREE.Vector3());
     if (e.button === 0 && (ui.kind === 'feed' || ui.kind === 'water') && hit && onRail(hit, 0.12)) { pointer.mode = 'pour'; }
     else if (e.button === 0 && (ui.kind === 'dish' || ui.kind === 'hand') && hit && onRail(hit)) pointer.mode = 'click';
