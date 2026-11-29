@@ -29,13 +29,6 @@ export const SPECIES = [
     clips: { idle: 'Robin_Bird_Idle', idle2: 'Robin_Bird_Idle2', eat: 'Robin_Bird_Eat', eat2: 'Robin_Bird_Eat2', eat3: 'Robin_Bird_Eat3', hop: 'Robin_Bird_Walk', fly: 'Robin_Bird_Fly', call: 'Robin_Bird_Call' },
   },
   {
-    id: 'robin', name: '울새', file: 'assets/birds/robin.glb', length: 0.14, voice: 'robin', weight: 2.5,
-    beak: 'Head.Upperpeck',
-    // 먹기 동작이 없어서, 고개를 숙이는 '뛰기 준비' 동작을 쪼기로 씀
-    clips: { idle: 'Bird|land_idle_A1', idle2: 'Bird|land_idle_A2', eat: 'Bird|land_hop_start', hop: 'Bird|land_hop_1', fly: 'Bird|air_fly_A0', takeoff: 'Bird|land_fly_start_A', land: 'Bird|land_fly_end_A' },
-    eatSpeed: 1.5,
-  },
-  {
     id: 'bluebird', name: '파랑새', file: 'assets/birds/bluebird.glb', length: 0.16, voice: 'tit', weight: 2,
     beak: 'HeadEnd_M',
     clips: { idle: 'Animation' },
@@ -289,6 +282,16 @@ export class BirdManager {
     const wet = feed.dishes.filter(d => d.water && d.water.volume > 4e-6 && d.water.r > 0.012);
     const hasFood = feed.totalFood() > 0;
     let dish = null, target = null, drink = false;
+    // 목욕: 몸이 들어갈 만큼 넓고 물이 조금 고인 그릇
+    const tubs = wet.filter(d => d.water.r > 0.042 * b.size && d.water.y - d.profile.at(0) > 0.005);
+    if (tubs.length && !b.bathed && Math.random() < (hasFood ? 0.2 : 0.4)) {
+      dish = pick(tubs); b.bathed = true;
+      const w = dish.water, floor = dish.y + dish.profile.at(0);
+      const stand = new THREE.Vector3(dish.x + rand(-0.01, 0.01), Math.max(floor, dish.y + w.y - 0.014 * b.size), dish.z + rand(-0.01, 0.01));
+      b.meal = { bath: true, dish, stand, grain: { x: dish.x, z: dish.z - 1, state: 'water' } };
+      b.state = 'hop_wait'; b.timer = rand(0.1, 0.4);
+      return true;
+    }
     if (wet.length && (!hasFood || Math.random() < 0.28) && !b.drank) {
       dish = wet.reduce((a, c) => (Math.hypot(c.x - b.pos.x, c.z - b.pos.z) < Math.hypot(a.x - b.pos.x, a.z - b.pos.z) ? c : a));
       drink = true; b.drank = true;
@@ -305,8 +308,8 @@ export class BirdManager {
       if (drink || dish.deep) {
         // 테두리(깊은 그릇) 또는 그릇 바로 바깥(얕은 그릇)에 서서 안쪽으로 고개를 뻗음
         const edge = dish.deep ? dish.profile.rimR : dish.R + 0.006;
-        stand.set(dish.x + ux * edge, dish.deep ? dish.y + dish.profile.rimY : 0, dish.z + uz * edge);
-        if (!dish.deep) stand.y = feed.surface(stand.x, stand.z).y;
+        if (dish.deep) stand.copy(dish.rimPoint(ux, uz));
+        else { stand.set(dish.x + ux * edge, 0, dish.z + uz * edge); stand.y = feed.surface(stand.x, stand.z).y; }
         const bx = stand.x - ux * fwd, bz = stand.z - uz * fwd;   // 부리가 닿는 곳
         if (drink) target = { x: bx, z: bz, y: dish.y + dish.water.y, water: true, state: 'water' };
         else target = dish.topGrainNear(bx, bz, fwd * 0.9);
@@ -315,8 +318,8 @@ export class BirdManager {
           const g = dish.topGrainNear(b.pos.x, b.pos.z, 2);
           if (!g) return false;
           const gx = g.x - dish.x, gz = g.z - dish.z, gl = Math.hypot(gx, gz) || 1;
-          const sx = dish.x + gx / gl * edge, sz = dish.z + gz / gl * edge;
-          stand.set(sx, dish.deep ? stand.y : feed.surface(sx, sz).y, sz);
+          if (dish.deep) stand.copy(dish.rimPoint(gx / gl, gz / gl));
+          else { const sx = dish.x + gx / gl * edge, sz = dish.z + gz / gl * edge; stand.set(sx, feed.surface(sx, sz).y, sz); }
           target = g;
         }
       } else {
@@ -391,7 +394,7 @@ export class BirdManager {
       this.step(b, dt);
       b.root.position.copy(b.pos);
       b.root.rotation.y = b.heading;
-      b.lean += ((b.state === 'eat' || b.state === 'eat_start' ? b.leanT : 0) - b.lean) * (1 - Math.exp(-dt * 8));
+      b.lean += ((b.state === 'eat' || b.state === 'eat_start' || b.state === 'bath' ? b.leanT : 0) - b.lean) * (1 - Math.exp(-dt * (b.state === 'bath' ? 20 : 8)));
       b.tilt.rotation.x = b.lean;
       if (b.mixer) { for (const [bone, q] of b.boneBase) bone.quaternion.copy(q); b.mixer.update(dt); this.overlay(b, dt); }
       else this.animateProcedural(b, dt);
@@ -459,6 +462,7 @@ export class BirdManager {
       }
       case 'eat_start': {
         b.timer -= dt;
+        if (b.meal.bath) { b.state = 'bath'; b.timer = rand(3, 6); b.burstT = rand(0.2, 0.6); b.bursting = 0; b.play('idle', { fade: 0.2 }); break; }
         const g = b.meal.grain;
         b.heading = lerpAngle(b.heading, Math.atan2(g.x - b.pos.x, g.z - b.pos.z), Math.min(1, dt * 12));
         // 부리가 먹이 높이까지 닿도록 몸을 숙이는 정도
@@ -510,6 +514,35 @@ export class BirdManager {
         } else b.timer = b.peckLen;
         break;
       }
+      case 'bath': {
+        // 물속에서 몸을 담갔다 들며 날개로 물을 튀김 (여러 번), 끝나면 털고 날아감
+        const d = b.meal.dish;
+        b.timer -= dt; b.burstT -= dt;
+        if (!d.water || d.water.volume < 2e-6) b.timer = Math.min(b.timer, 0);
+        if (b.bursting > 0) {
+          b.bursting -= dt;
+          b.bathClock = (b.bathClock || 0) + dt;
+          b.leanT = 0.3 + 0.28 * Math.sin(b.bathClock * 28);
+          b.bathFlap = true;
+          if (Math.random() < dt * 30) this.water?.splash(b.pos.x + rand(-0.03, 0.03), d.y + d.water.y, b.pos.z + rand(-0.03, 0.03), 3, 0.8);
+          if (b.bursting <= 0) { b.bathFlap = false; b.leanT = 0; b.play('idle', { fade: 0.15 }); }
+        } else if (b.burstT <= 0 && b.timer > 0) {
+          b.bursting = rand(0.35, 0.7); b.burstT = b.bursting + rand(0.5, 1.3);
+          if (b.actions.fly) b.play('fly', { fade: 0.08, speed: 1.4 });
+          b.heading += rand(-0.6, 0.6);
+          this.water?.splash(b.pos.x, d.y + d.water.y, b.pos.z, 16, 1);
+          this.water?.disturb(d, 1); this.water?.add(d, -SIP * 1.5);
+          this.audio?.bathSplash(this.pan(b.pos), this.nearness(b.pos), 1);
+        }
+        if (b.timer <= 0 && b.bursting <= 0) {
+          // 몸을 부르르 털고 날아감
+          b.bathFlap = false;
+          this.audio?.flap(this.pan(b.pos), 6, 26, 0.3);
+          this.water?.splash(b.pos.x, b.pos.y + 0.03, b.pos.z, 10, 0.6);
+          this.flyAway(b, false);
+        }
+        break;
+      }
       case 'look':
         b.timer -= dt;
         if (b.timer <= 0) { b.state = 'eat_start'; b.timer = 0.12; }
@@ -527,8 +560,8 @@ export class BirdManager {
     const target = eatingByCode ? (ph < 0.24 ? ph / 0.24 : ph < 0.4 ? 1 : 1 - (ph - 0.4) / 0.6) : 0;
     b.peck += (target - b.peck) * Math.min(1, dt * 30);
     const flying = (b.state === 'fly_in' && !b.landing) || b.state === 'fly_out';
-    b.flapPhase += dt * 24;
-    const flap = flying && !b.actions.fly ? Math.sin(b.flapPhase) : 0;
+    b.flapPhase += dt * (b.bathFlap ? 34 : 24);
+    const flap = (flying || b.bathFlap) && !b.actions.fly ? Math.sin(b.flapPhase) : 0;
     if (b.peck < 0.002 && !flap) return;
     b.root.updateMatrixWorld(true);
     const h = b.heading;

@@ -277,6 +277,7 @@ function setObserve(on) {
     cam.yawT = Math.atan2(-d.x, -d.z); cam.pitchT = Math.max(PITCH_MIN, Math.atan2(d.y, Math.hypot(d.x, d.z)));
   }
   document.getElementById('obsHint').classList.toggle('fade', !on);
+  audio?.setFocus(on);
 }
 
 function pickBird() {

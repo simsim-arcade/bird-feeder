@@ -1,8 +1,7 @@
 # 크레딧
 
 ## 새 (Sketchfab, CC BY 4.0)
-- "Eurasian Robin ( Free download )" by Nestaeric — https://sketchfab.com/3d-models/eurasian-robin-free-download-1fe1c2ba2c854eaca7703cce3c296b57 — CC BY 4.0 (http://creativecommons.org/licenses/by/4.0/)
-- "Robin_ Bird" by Assets_Animated — https://sketchfab.com/3d-models/robin--bird-ec1c6e2250824c3987cde64ea29ccd52 — CC BY 4.0
+- "Robin_ Bird" by Assets_Animated — https://sketchfab.com/3d-models/robin--bird-ec1c6e2250824c3987cde64ea29ccd52 — CC BY 4.0 (http://creativecommons.org/licenses/by/4.0/)
 - "Eastern Blue Bird" by kenchoo — https://sketchfab.com/3d-models/eastern-blue-bird-c646531de6a3494faeaf2d3ce91b9dd2 — CC BY 4.0
 
 게임에 맞게 압축(meshopt · WebP)했고, 일부 동작(쪼기 · 날갯짓)은 코드로 뼈를 움직여 덧붙였어요.

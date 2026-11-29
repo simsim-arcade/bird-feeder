@@ -44,6 +44,21 @@ export class WaterSystem {
     this.scene = scene; this.feed = feed;
     this.normal = rippleNormal();
     this.time = 0;
+    // 튀는 물방울 (목욕 · 첨벙)
+    this.drops = [];
+    this.dropMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6),
+      new THREE.MeshPhysicalMaterial({ color: 0xf4fbfb, roughness: 0.05, transmission: 0.7, transparent: true, opacity: 0.75, ior: 1.33 }), 260);
+    this.dropMesh.count = 0; this.dropMesh.frustumCulled = false;
+    scene.add(this.dropMesh);
+    this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.sv = new THREE.Vector3();
+  }
+
+  // 물방울 튀기기: 사방으로 작은 포물선
+  splash(x, y, z, n = 12, power = 1) {
+    for (let i = 0; i < n && this.drops.length < 260; i++) {
+      const a = Math.random() * Math.PI * 2, sp = rand(0.25, 0.75) * power;
+      this.drops.push({ x, y: y + 0.005, z, vx: Math.cos(a) * sp, vy: rand(0.6, 1.4) * power, vz: Math.sin(a) * sp, life: rand(0.35, 0.7), age: 0, r: rand(0.0012, 0.0028) });
+    }
   }
 
   // 그릇마다 물 상태 붙이기 (그릇을 놓을 때 호출)
@@ -99,6 +114,16 @@ export class WaterSystem {
 
   update(dt) {
     this.time += dt;
+    let n = 0;
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const d = this.drops[i];
+      d.age += dt; d.vy -= 9.8 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+      if (d.age > d.life || d.y < 0) { this.drops.splice(i, 1); continue; }
+      const k = d.r * (1 - d.age / d.life * 0.6);
+      this.m4.compose(this.v.set(d.x, d.y, d.z), this.q, this.sv.set(k, k * 1.25, k));
+      this.dropMesh.setMatrixAt(n++, this.m4);
+    }
+    this.dropMesh.count = n; this.dropMesh.instanceMatrix.needsUpdate = true;
     for (const d of this.feed.dishes) {
       const w = d.water;
       if (!w) continue;

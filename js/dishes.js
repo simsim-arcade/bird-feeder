@@ -170,6 +170,25 @@ export class Dish {
     grain.dish = null;
   }
 
+  // 그 자리의 실제 그릇 윗면 높이 (울퉁불퉁한 테두리용): 위에서 아래로 광선을 쏴서 잼
+  topAt(x, z) {
+    const ray = Dish.ray || (Dish.ray = new THREE.Raycaster());
+    ray.set(new THREE.Vector3(x, this.y + 0.5, z), new THREE.Vector3(0, -1, 0));
+    this.object.updateMatrixWorld(true);
+    const hits = ray.intersectObject(this.object, true).filter(h => h.object.visible && h.object.geometry.type !== 'CircleGeometry');
+    return hits.length ? hits[0].point.y : null;
+  }
+
+  // 테두리 위 서는 자리: 방향(ux,uz) 쪽 테두리에서 가장 높은 곳
+  rimPoint(ux, uz) {
+    let best = null;
+    for (const k of [-0.006, -0.003, 0, 0.003]) {
+      const r = this.profile.rimR + k, x = this.x + ux * r, z = this.z + uz * r, y = this.topAt(x, z);
+      if (y !== null && (!best || y > best.y)) best = new THREE.Vector3(x, y, z);
+    }
+    return best || new THREE.Vector3(this.x + ux * this.profile.rimR, this.y + this.profile.rimY, this.z + uz * this.profile.rimR);
+  }
+
   get count() { let n = 0; for (const l of this.cells) n += l.length; return n; }
 
   // 가장 위에 있는 알갱이 (가까운 칸 우선)

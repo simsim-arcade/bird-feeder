@@ -21,6 +21,7 @@ export class AudioEngine {
     // 가까운 새 소리 (울음 · 날갯짓)
     this.near = ctx.createGain(); this.near.gain.value = 0.55; this.near.connect(comp);
     this.lastImpact = 0; this.impactBudget = 0;
+    this.ambBase = 0.2; this.busy = 0;
 
     this.windLow = this.loopNoise('lowpass', 320, 0.7);
     this.windHigh = this.loopNoise('bandpass', 1300, 0.5);
@@ -41,6 +42,19 @@ export class AudioEngine {
   }
 
   resume() { return this.ctx.resume(); }
+
+  applyAmbient() {
+    this.ambient.gain.setTargetAtTime(this.ambBase * (this.busy ? 0.5 : 1), this.ctx.currentTime, 0.5);
+  }
+
+  // 관찰 모드: 주변 소리는 낮추고, 새 · 그릇 · 모이 소리를 가까이 듣는 것처럼 키움
+  setFocus(on) {
+    const t = this.ctx.currentTime;
+    this.ambBase = on ? 0.075 : 0.2;
+    this.applyAmbient();
+    this.near.gain.setTargetAtTime(on ? 1.15 : 0.55, t, 0.6);
+    this.fx.gain.setTargetAtTime(on ? 1.5 : 1.15, t, 0.6);
+  }
 
   loopNoise(type, freq, q, dest = this.ambient) {
     const { ctx } = this;
@@ -140,7 +154,7 @@ export class AudioEngine {
     this.set(this.pourHiss.gain, amount * 0.07, 0.08);
     this.pourHiss.filter.frequency.setTargetAtTime(3200 * Math.min(1.5, p), this.ctx.currentTime, 0.1);
     // 쏟는 동안 주변 소리를 살짝 낮춤
-    this.ambient.gain.setTargetAtTime(amount > 0.05 ? 0.1 : 0.2, this.ctx.currentTime, 0.4);
+    this.busy = amount > 0.05 ? 1 : 0; this.applyAmbient();
   }
 
   // 봉지 종이 구겨지는 소리 (기울일 때)
@@ -172,7 +186,7 @@ export class AudioEngine {
     this.set(this.stream.gain, amount * (onDish ? 0.05 : 0.09), 0.06);
     this.set(this.streamLow.gain, amount * (onDish ? 0.12 * (1 - fill * 0.6) : 0.05), 0.06);
     this.stream.filter.frequency.setTargetAtTime(onDish ? 1400 + fill * 1600 : 2600, now, 0.15);
-    this.ambient.gain.setTargetAtTime(amount > 0.05 ? 0.1 : 0.2, now, 0.4);
+    this.busy = amount > 0.05 ? 1 : 0; this.applyAmbient();
     if (amount < 0.05) return;
     this.bubbleAcc += dt * amount * (onDish ? 38 : 22);
     while (this.bubbleAcc >= 1) {
@@ -188,6 +202,18 @@ export class AudioEngine {
     const t = this.ctx.currentTime;
     this.bloop(t, rand(700, 1100) / size, 0.07 * size, pan, 0.04);
     this.click(t, 0.012, 2500, 1, 0.06 * size, pan);
+  }
+
+  // 목욕 첨벙: 날개로 물을 치는 빠른 첨벙첨벙
+  bathSplash(pan, near = 1, power = 1) {
+    const t0 = this.ctx.currentTime, v = Math.min(1.6, near) * power;
+    const n = Math.round(rand(9, 15));
+    for (let i = 0; i < n; i++) {
+      const t = t0 + i * rand(0.022, 0.04), p = clamp(pan + rand(-0.12, 0.12), -1, 1);
+      this.click(t, rand(0.02, 0.05), rand(1200, 3800), rand(0.8, 1.6), rand(0.08, 0.18) * v, p, 'bandpass', this.near);
+      if (Math.random() < 0.6) this.bloop(t + rand(0, 0.015), rand(600, 1400), rand(0.02, 0.05) * v, p, rand(0.02, 0.04));
+    }
+    this.flap(pan, Math.round(n * 0.6), 22, 0.35 * power);
   }
 
   // 부리로 쪼는 소리 (그릇에 부리가 닿는 '톡')
