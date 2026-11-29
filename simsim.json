@@ -1,0 +1,14 @@
+{
+  "title": "모이 한 줌",
+  "description": "숲이 보이는 베란다 난간에 그릇을 놓고 모이와 물을 담아 두면, 새가 날아와 콕콕 쪼아 먹고 가요. 사각사각 ASMR 힐링.",
+  "author": "심심풀이",
+  "category": "황당",
+  "emoji": "🐦",
+  "thumbnail": "thumbnail.jpg",
+  "flags": {
+    "short": false,
+    "zero": true
+  },
+  "controls": "그릇 골라 난간에 놓기 · 모이·물 골라 꾹 눌러 붓기 · 끌어서 둘러보기 · 관찰하기",
+  "repo": "https://github.com/simsim-arcade/bird-feeder"
+}
