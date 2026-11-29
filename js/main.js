@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { manager, setRenderer, tex, loadGLTF, tryGLTF, loadHDR, rollEquirect } from './assets.js';
 import { RAIL, DISH_TYPES, Dish, prepareModel, computeProfile } from './dishes.js';
-import { FEED_TYPES, FeedSystem, makeBag } from './feed.js';
+import { FEED_TYPES, FeedSystem, makeBag, relabelBag } from './feed.js';
+import { t, getLang, setLang, onLang, applyStatic } from './i18n.js';
 import { BirdManager, SPECIES } from './birds.js';
 import { AudioEngine } from './audio.js';
 import { WaterSystem, makeStream, waterTargetHeight, POUR_RATE } from './water.js';
@@ -122,7 +123,7 @@ let ghost = null, bags = {}, jug = null, stream = null;
 const pour = { acc: 0, tilt: 0, target: new THREE.Vector3(), seen: false };
 
 const startBtn = document.getElementById('startBtn');
-manager.onProgress = (_, loaded, total) => { if (!ready) startBtn.textContent = `불러오는 중… ${Math.round(loaded / total * 100)}%`; };
+manager.onProgress = (_, loaded, total) => { if (!ready) startBtn.textContent = `${t('loading')} ${Math.round(loaded / total * 100)}%`; };
 
 async function init() {
   const bgTexture = tex(quality.bg, { color: true, mipmaps: false });
@@ -168,7 +169,8 @@ async function init() {
   // 자동 테스트용 (?debug 일 때만)
   if (new URLSearchParams(location.search).has('debug')) window.__bird = { THREE, scene, camera, feed, birds, water, cam, observe, placeDish, select, setObserve, setReady, RAIL };
   ready = true;
-  startBtn.disabled = false; startBtn.textContent = '베란다로 나가기';
+  startBtn.disabled = false; startBtn.textContent = t('start');
+  for (const type of FEED_TYPES) relabelBag(bags[type.id], type, t(`feed.${type.id}`), t('bagSub'));
 }
 
 function wrap(mesh) { const g = new THREE.Group(); g.add(mesh); return g; }
@@ -189,34 +191,64 @@ function panOf(x, y, z) { tmpV.set(x, y, z).project(camera); return Math.max(-1,
 // 가까울수록 크게 (관찰 모드에서 귀 가까이)
 function nearness(x, y, z) { return Math.min(1.8, 0.6 / Math.max(0.15, camera.position.distanceTo(tmpV.set(x, y, z)))); }
 
-// ── 아래 도구 막대 ──
+// ── 아래 도구 막대: ① 그릇 ② 모이 ③ 물 탭 + 관찰하기 · 준비 완료 ──
+const thumbs = {};
+let activeTab = 'dish';
+const guide = { step: 1, shownAt: 0 };
+
 function buildTray(jugSource) {
+  for (const type of DISH_TYPES) thumbs[`dish:${type.id}`] = thumbnail(dishTemplates[type.id].object, 1.25);
+  for (const type of FEED_TYPES) thumbs[`feed:${type.id}`] = thumbnail(feedPile(type), 1.15, 2.4);
+  thumbs['water:water'] = thumbnail(prepareModel(jugSource, 0.6), 1.3);
   const tray = document.getElementById('tray');
-  const group = (label, cls = '') => {
-    const g = document.createElement('div'); g.className = `group ${cls}`;
-    g.innerHTML = `<span class="label">${label}</span><div class="items"></div>`;
-    tray.append(g); return g.querySelector('.items');
-  };
-  const dishes = group('그릇'), feeds = group('모이'), waterG = group('물'), viewG = group('보기', 'tools');
-  for (const type of DISH_TYPES) dishes.append(toolButton('dish', type.id, type.name, thumbnail(dishTemplates[type.id].object, 1.25)));
-  for (const type of FEED_TYPES) feeds.append(toolButton('feed', type.id, type.name, thumbnail(feedPile(type), 1.6)));
-  waterG.append(toolButton('water', 'water', '물 주전자', thumbnail(prepareModel(jugSource, 0.6), 1.3)));
-  const obs = toolButton('observe', 'observe', '관찰하기', null, '🔭');
-  obs.addEventListener('click', () => setObserve(true), { capture: true });
-  viewG.append(obs, toolButton('hand', 'hand', '치우기', null, '✋'));
-  const ready = document.createElement('button');
-  ready.className = 'ready'; ready.id = 'readyBtn'; ready.innerHTML = '<b>준비 완료</b><span>새 부르기</span>';
-  ready.addEventListener('click', () => setReady(!birds.enabled));
-  tray.append(ready);
+  tray.innerHTML = `
+    <div class="tabs" role="tablist">
+      <button class="tab" data-tab="dish" role="tab"></button>
+      <button class="tab" data-tab="feed" role="tab"></button>
+      <button class="tab" data-tab="water" role="tab"></button>
+      <span class="spacer"></span>
+      <button class="chip" id="observeBtn"></button>
+      <button class="ready" id="readyBtn"></button>
+    </div>
+    <div class="items" id="items"></div>`;
+  tray.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => openTab(tab.dataset.tab)));
+  document.getElementById('observeBtn').addEventListener('click', () => setObserve(true));
+  document.getElementById('readyBtn').addEventListener('click', () => setReady(!birds.enabled));
   document.getElementById('backBtn').addEventListener('click', () => setObserve(false));
+  renderTray();
 }
 
-function toolButton(kind, id, label, img, emoji = '') {
-  const b = document.createElement('button');
-  b.className = 'tool'; b.dataset.kind = kind; b.dataset.id = id; b.title = label;
-  b.innerHTML = `<i>${img ? `<img src="${img}" alt="">` : emoji}</i><span>${label}</span>`;
-  if (kind !== 'observe') b.addEventListener('click', () => select(kind, id));
-  return b;
+function renderTray() {
+  const tabNames = { dish: `① ${t('tabDish')}`, feed: `② ${t('tabFeed')}`, water: `③ ${t('tabWater')}` };
+  document.querySelectorAll('.tab').forEach(tab => {
+    tab.textContent = tabNames[tab.dataset.tab];
+    tab.classList.toggle('on', tab.dataset.tab === activeTab);
+    tab.setAttribute('aria-selected', tab.dataset.tab === activeTab);
+  });
+  document.getElementById('observeBtn').innerHTML = `<span aria-hidden="true">🔭</span><span class="txt"> ${t('observe')}</span>`;
+  document.getElementById('observeBtn').title = t('observe');
+  const on = birds?.enabled;
+  document.getElementById('readyBtn').innerHTML = on ? `<b>${t('again')}</b><span>${t('againSub')}</span>` : `<b>${t('ready')}</b><span>${t('readySub')}</span>`;
+  const items = document.getElementById('items');
+  const list = activeTab === 'dish'
+    ? [...DISH_TYPES.map(d => ['dish', d.id, t(`dish.${d.id}`), thumbs[`dish:${d.id}`]]), ['hand', 'hand', t('hand'), null, '✋']]
+    : activeTab === 'feed' ? FEED_TYPES.map(f => ['feed', f.id, t(`feed.${f.id}`), thumbs[`feed:${f.id}`]])
+      : [['water', 'water', t('water'), thumbs['water:water']]];
+  items.innerHTML = '';
+  for (const [kind, id, label, img, emoji] of list) {
+    const b = document.createElement('button');
+    b.className = 'tool'; b.dataset.kind = kind; b.dataset.id = id; b.title = label;
+    b.classList.toggle('on', ui.kind === kind && ui.tool === id);
+    b.innerHTML = `<i>${img ? `<img src="${img}" alt="">` : emoji}</i><span>${label}</span>`;
+    b.addEventListener('click', () => select(kind, id));
+    items.append(b);
+  }
+}
+
+function openTab(tab) {
+  if (activeTab !== tab && ui.kind) select(ui.kind, ui.tool);   // 다른 탭으로 가면 들고 있던 도구 내려놓기
+  activeTab = tab;
+  renderTray();
 }
 
 function select(kind, id) {
@@ -231,30 +263,69 @@ function select(kind, id) {
     object.visible = false; scene.add(object);
     ghost = { object, tpl };
   }
+  if ((ui.kind === 'feed' || ui.kind === 'water') && !feed.dishes.length) toast(t('noDish'));
   pour.seen = false;
   canvas.className = (ui.kind === 'feed' || ui.kind === 'water') ? 'pour' : ui.kind === 'dish' ? 'place' : '';
+}
+
+// ── 안내: ① 그릇 → ② 모이 → ③ 준비 완료 → 기다리기 ──
+function updateGuide() {
+  const hasFood = feed.totalFood() > 0 || feed.dishes.some(d => d.water && d.water.volume > 4e-6);
+  let step = guide.step;
+  if (step === 1 && feed.dishes.length) { step = 2; if (activeTab === 'dish') openTab('feed'); }
+  if (step === 2 && hasFood) step = 3;
+  if (step === 3 && birds.enabled) step = 4;
+  if (step === 4 && performance.now() - guide.shownAt > 9000) step = 5;
+  if (step !== guide.step || !guide.rendered) setGuide(step);
+}
+
+function setGuide(step) {
+  guide.step = step; guide.rendered = true; guide.shownAt = performance.now();
+  const hint = document.getElementById('hint');
+  const key = ['step1', 'step1', 'step2', 'step3', 'step4', 'stepDone'][step];
+  hint.innerHTML = t(key);
+  hint.classList.toggle('fade', step >= 5);
+  hint.classList.toggle('guide', step < 5);
+  document.querySelectorAll('.tab').forEach(tab => tab.classList.toggle('pulse', (step === 1 && tab.dataset.tab === 'dish') || (step === 2 && tab.dataset.tab === 'feed' && activeTab !== 'feed')));
+  document.getElementById('readyBtn').classList.toggle('pulse', step === 3);
 }
 
 // ── 준비 ↔ 새 기다리기 ──
 function setReady(on) {
   if (on) {
     const hasSomething = feed.totalFood() > 0 || feed.dishes.some(d => d.water && d.water.volume > 4e-6);
-    if (!hasSomething) { toast('그릇에 모이나 물을 담아 주세요'); return; }
+    if (!hasSomething) { toast(t('needFood')); return; }
     if (ui.kind) select(ui.kind, ui.tool);
-    toast('조용히 기다리면 새가 날아와요');
-  } else toast('새들이 돌아갔어요. 그릇을 다시 채워 보세요');
+    toast(t('waiting'));
+  } else toast(t('reset'));
   birds.setActive(on);
   document.body.classList.toggle('waiting', on);
-  const btn = document.getElementById('readyBtn');
-  btn.innerHTML = on ? '<b>다시 준비</b><span>그릇 채우기</span>' : '<b>준비 완료</b><span>새 부르기</span>';
+  if (!on && guide.step >= 4) setGuide(5);
+  renderTray();
 }
 
 let toastTimer = 0;
 function toast(text) {
   const el = document.getElementById('toast');
   el.textContent = text; el.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
 }
+
+// 언어 바꾸기
+function setupLang() {
+  document.querySelectorAll('.lang button').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
+  onLang(() => {
+    applyStatic();
+    if (ready) {
+      startBtn.textContent = t('start');
+      renderTray();
+      guide.rendered = false;
+      for (const type of FEED_TYPES) relabelBag(bags[type.id], type, t(`feed.${type.id}`), t('bagSub'));
+    }
+  });
+  applyStatic();
+}
+setupLang();
 
 // ── 관찰 모드 ──
 function setObserve(on) {
@@ -318,12 +389,12 @@ function updateObserve(dt) {
 }
 
 // 작은 미리보기 이미지
-function thumbnail(object, distance) {
+function thumbnail(object, distance, bright = 1.6) {
   const size = 112;
   const rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
   rt.texture.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Scene(); s.environment = scene.environment; s.environmentIntensity = 1.1;
-  const light = new THREE.DirectionalLight(0xffffff, 1.6); light.position.set(0.4, 1, 0.6); s.add(light);
+  const light = new THREE.DirectionalLight(0xffffff, bright); light.position.set(0.4, 1, 0.6); s.add(light);
   const clone = object.clone(true); s.add(clone);
   const box = new THREE.Box3().setFromObject(clone), c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
   const cam = new THREE.PerspectiveCamera(30, 1, 0.001, 10);
@@ -477,6 +548,7 @@ function setupInput() {
     }
     if (pointer.mode !== 'look' || performance.now() - pointer.lastT > 80) cam.velYaw = cam.velPitch = 0;
     pointer.down = false; pointer.mode = null; canvas.classList.remove('dragging');
+    if (e.pointerType === 'touch') pointer.over = false;   // 손가락을 떼면 봉지 · 주전자 숨김
   };
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
@@ -505,7 +577,6 @@ startBtn.addEventListener('click', async () => {
   started = true;
   document.getElementById('intro').classList.add('hide');
   document.getElementById('hud').hidden = false;
-  setTimeout(() => document.getElementById('hint').classList.add('fade'), 14000);
 });
 
 // ── 매 프레임 ──
@@ -616,6 +687,7 @@ function frame() {
     const wind = audio ? audio.update(dt) : 0.3;
     updatePour(dt);
     updateGhost();
+    if (started) updateGuide();
     feed.update(dt);
     water.update(dt);
     birds.update(dt, wind);
@@ -625,5 +697,5 @@ function frame() {
 
 resize();
 cam.fov = cam.fovT = cam.baseFov;
-init().catch(err => { console.error(err); startBtn.textContent = '불러오지 못했어요'; });
+init().catch(err => { console.error(err); startBtn.textContent = t('loadFail'); });
 frame();

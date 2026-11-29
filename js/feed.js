@@ -181,18 +181,28 @@ export const FEED_TYPES = [
 ];
 
 // ── 모이 봉지 (크라프트지) ──
-function bagTexture(label) {
+function bagTexture(label, text = label.text, sub = '새 모이') {
   const c = document.createElement('canvas'); c.width = 256; c.height = 384;
   const x = c.getContext('2d');
   x.fillStyle = '#b8936a'; x.fillRect(0, 0, 256, 384);
   for (let i = 0; i < 2600; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '70,48,26' : '235,210,170'},${Math.random() * 0.12})`; x.fillRect(Math.random() * 256, Math.random() * 384, rand(1, 3), rand(1, 6)); }
   x.fillStyle = label.bg; x.fillRect(34, 150, 188, 120);
-  x.fillStyle = label.ink; x.font = '800 30px "Apple SD Gothic Neo", sans-serif'; x.textAlign = 'center';
-  x.fillText(label.text, 128, 222);
-  x.font = '600 14px sans-serif'; x.fillText('새 모이', 128, 250);
+  x.fillStyle = label.ink; x.textAlign = 'center';
+  let size = 30;
+  do { x.font = `800 ${size}px "Apple SD Gothic Neo", sans-serif`; size -= 2; } while (x.measureText(text).width > 172 && size > 14);
+  x.fillText(text, 128, 222);
+  x.font = '600 14px sans-serif'; x.fillText(sub, 128, 250);
   x.strokeStyle = 'rgba(60,40,20,.35)'; x.lineWidth = 2; for (let i = 0; i < 6; i++) { x.beginPath(); x.moveTo(0, 30 + i * 6); x.lineTo(256, 30 + i * 6); x.stroke(); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
+}
+
+// 언어가 바뀌면 봉지 글자도 바꿈
+export function relabelBag(bag, feed, text, sub) {
+  const mesh = bag.children[0];
+  mesh.material.map.dispose();
+  mesh.material.map = bagTexture(feed.label, text, sub);
+  mesh.material.needsUpdate = true;
 }
 
 export function makeBag(feed) {

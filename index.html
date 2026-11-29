@@ -6,30 +6,34 @@
   <meta name="theme-color" content="#1e2420">
   <title>모이 한 줌 — 베란다 새 모이 주기</title>
   <meta name="description" content="숲이 보이는 베란다 난간에 그릇을 놓고 모이를 뿌려 두면 새가 날아와 먹고 가요.">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=7">
   <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
 <body>
   <canvas id="scene"></canvas>
 
+  <div class="lang" role="group" aria-label="Language">
+    <button data-lang="ko">한국어</button><button data-lang="en">EN</button>
+  </div>
+
   <div id="hud" hidden>
-    <p class="hint" id="hint">그릇을 난간에 놓고 · 모이나 물을 골라 그릇 위에서 꾹 누르면 쏟아져요 · 빈 곳을 끌면 둘러보기 · 🔭 관찰하기로 가까이</p>
-    <nav class="tray" id="tray" aria-label="도구"></nav>
-    <p class="hint obs fade" id="obsHint">새를 누르면 그 새를 따라가요 · 끌어서 각도 바꾸기 · 휠이나 두 손가락으로 확대</p>
-    <button class="back" id="backBtn">← 돌아가기</button>
+    <p class="hint" id="hint"></p>
+    <nav class="tray" id="tray"></nav>
+    <p class="hint obs fade" id="obsHint" data-i18n="obsHint"></p>
+    <button class="back" id="backBtn" data-i18n="back"></button>
     <p class="toast" id="toast" role="status"></p>
   </div>
 
   <section id="intro" class="overlay">
     <div class="card">
-      <h1>모이 한 줌</h1>
-      <p class="lede">숲이 보이는 베란다 난간에 그릇을 놓고 모이를 뿌려 두세요.<br>가만히 기다리면 새가 날아와 먹고 가요.</p>
-      <p class="sound">🎧 소리를 켜고 하면 훨씬 좋아요</p>
-      <button id="startBtn" disabled>불러오는 중…</button>
-      <p class="credits">새 모델: Assets_Animated · kenchoo (Sketchfab, CC BY 4.0) · 배경·소품: Poly Haven (CC0) · <a href="CREDITS.md" target="_blank" rel="noopener">자세히</a></p>
+      <h1 data-i18n="title">모이 한 줌</h1>
+      <p class="lede" data-i18n-html="lede"></p>
+      <p class="sound" data-i18n="sound"></p>
+      <button id="startBtn" disabled>…</button>
+      <p class="credits" data-i18n-html="credits"></p>
     </div>
   </section>
 
-  <script type="module" src="js/main.js?v=5"></script>
+  <script type="module" src="js/main.js?v=7"></script>
 </body>
 </html>
