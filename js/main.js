@@ -206,12 +206,14 @@ function buildTray(jugSource) {
       <button class="tab" data-tab="dish" role="tab"></button>
       <button class="tab" data-tab="feed" role="tab"></button>
       <span class="spacer"></span>
+      <button class="chip" id="handBtn"></button>
       <button class="chip" id="observeBtn"></button>
       <button class="ready" id="readyBtn"></button>
     </div>
     <div class="items" id="items"></div>`;
   tray.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => openTab(tab.dataset.tab)));
   document.getElementById('observeBtn').addEventListener('click', () => setObserve(true));
+  document.getElementById('handBtn').addEventListener('click', () => select('hand', 'hand'));
   document.getElementById('readyBtn').addEventListener('click', () => setReady(!birds.enabled));
   document.getElementById('backBtn').addEventListener('click', () => setObserve(false));
   renderTray();
@@ -226,11 +228,15 @@ function renderTray() {
   });
   document.getElementById('observeBtn').innerHTML = `<span aria-hidden="true">🔭</span><span class="txt"> ${t('observe')}</span>`;
   document.getElementById('observeBtn').title = t('observe');
+  const hand = document.getElementById('handBtn');
+  hand.innerHTML = `<span aria-hidden="true">✋</span><span class="txt"> ${t('hand')}</span>`;
+  hand.title = t('hand');
+  hand.classList.toggle('on', ui.kind === 'hand');
   const on = birds?.enabled;
   document.getElementById('readyBtn').innerHTML = on ? `<b>${t('again')}</b><span>${t('againSub')}</span>` : `<b>${t('ready')}</b><span>${t('readySub')}</span>`;
   const items = document.getElementById('items');
   const list = activeTab === 'dish'
-    ? [...DISH_TYPES.map(d => ['dish', d.id, t(`dish.${d.id}`), thumbs[`dish:${d.id}`]]), ['hand', 'hand', t('hand'), null, '✋']]
+    ? DISH_TYPES.map(d => ['dish', d.id, t(`dish.${d.id}`), thumbs[`dish:${d.id}`]])
     : [...FEED_TYPES.map(f => ['feed', f.id, t(`feed.${f.id}`), thumbs[`feed:${f.id}`]]), ['water', 'water', t('water'), thumbs['water:water']]];
   items.innerHTML = '';
   for (const [kind, id, label, img, emoji] of list) {
@@ -254,6 +260,7 @@ function select(kind, id) {
   const same = ui.kind === kind && ui.tool === id;
   ui.kind = same ? null : kind; ui.tool = same ? null : id;
   document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', !same && b.dataset.kind === kind && b.dataset.id === id));
+  document.getElementById('handBtn')?.classList.toggle('on', ui.kind === 'hand');
   if (ghost) { scene.remove(ghost.object); ghost = null; }
   if (ui.kind === 'dish') {
     const tpl = dishTemplates[ui.tool];
@@ -263,6 +270,7 @@ function select(kind, id) {
     ghost = { object, tpl };
   }
   if ((ui.kind === 'feed' || ui.kind === 'water') && !feed.dishes.length) toast(t('noDish'));
+  if (ui.kind === 'hand') toast(t('handHint'));
   pour.seen = false;
   canvas.className = (ui.kind === 'feed' || ui.kind === 'water') ? 'pour' : ui.kind === 'dish' ? 'place' : '';
 }
