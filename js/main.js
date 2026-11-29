@@ -205,7 +205,6 @@ function buildTray(jugSource) {
     <div class="tabs" role="tablist">
       <button class="tab" data-tab="dish" role="tab"></button>
       <button class="tab" data-tab="feed" role="tab"></button>
-      <button class="tab" data-tab="water" role="tab"></button>
       <span class="spacer"></span>
       <button class="chip" id="observeBtn"></button>
       <button class="ready" id="readyBtn"></button>
@@ -219,7 +218,7 @@ function buildTray(jugSource) {
 }
 
 function renderTray() {
-  const tabNames = { dish: `① ${t('tabDish')}`, feed: `② ${t('tabFeed')}`, water: `③ ${t('tabWater')}` };
+  const tabNames = { dish: `① ${t('tabDish')}`, feed: `② ${t('tabFeed')}` };
   document.querySelectorAll('.tab').forEach(tab => {
     tab.textContent = tabNames[tab.dataset.tab];
     tab.classList.toggle('on', tab.dataset.tab === activeTab);
@@ -232,8 +231,7 @@ function renderTray() {
   const items = document.getElementById('items');
   const list = activeTab === 'dish'
     ? [...DISH_TYPES.map(d => ['dish', d.id, t(`dish.${d.id}`), thumbs[`dish:${d.id}`]]), ['hand', 'hand', t('hand'), null, '✋']]
-    : activeTab === 'feed' ? FEED_TYPES.map(f => ['feed', f.id, t(`feed.${f.id}`), thumbs[`feed:${f.id}`]])
-      : [['water', 'water', t('water'), thumbs['water:water']]];
+    : [...FEED_TYPES.map(f => ['feed', f.id, t(`feed.${f.id}`), thumbs[`feed:${f.id}`]]), ['water', 'water', t('water'), thumbs['water:water']]];
   items.innerHTML = '';
   for (const [kind, id, label, img, emoji] of list) {
     const b = document.createElement('button');
@@ -249,6 +247,7 @@ function openTab(tab) {
   if (activeTab !== tab && ui.kind) select(ui.kind, ui.tool);   // 다른 탭으로 가면 들고 있던 도구 내려놓기
   activeTab = tab;
   renderTray();
+  if (guide.rendered && guide.step <= 3) setGuide(guide.step);
 }
 
 function select(kind, id) {
@@ -272,7 +271,7 @@ function select(kind, id) {
 function updateGuide() {
   const hasFood = feed.totalFood() > 0 || feed.dishes.some(d => d.water && d.water.volume > 4e-6);
   let step = guide.step;
-  if (step === 1 && feed.dishes.length) { step = 2; if (activeTab === 'dish') openTab('feed'); }
+  if (step === 1 && feed.dishes.length) step = 2;
   if (step === 2 && hasFood) step = 3;
   if (step === 3 && birds.enabled) step = 4;
   if (step === 4 && performance.now() - guide.shownAt > 9000) step = 5;
@@ -443,7 +442,8 @@ function clampDishZ(tpl, z) {
 function placeDish(typeId, x, z) {
   const tpl = dishTemplates[typeId];
   z = clampDishZ(tpl, z);
-  if (feed.dishes.length >= MAX_DISHES || !dishFits(tpl, x, z)) return null;
+  if (feed.dishes.length >= MAX_DISHES) { toast(t('maxDish')); return null; }
+  if (!dishFits(tpl, x, z)) return null;
   const object = tpl.object.clone(true);
   const dish = new Dish(tpl.type, object, tpl.profile);
   dish.setPosition(x, z);
