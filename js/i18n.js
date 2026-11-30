@@ -50,7 +50,9 @@ const STRINGS = {
   },
 };
 
-let lang = localStorage.getItem('moi-lang') || ((navigator.language || '').toLowerCase().startsWith('ko') ? 'ko' : 'en');
+// 주소의 ?lang= (심심풀이닷컴이 넘겨줌, 한국어 말고는 영어로) → 저장된 선택 → 브라우저 언어
+const urlLang = (new URLSearchParams(location.search).get('lang') || '').toLowerCase().slice(0, 2);
+let lang = (urlLang ? (urlLang === 'ko' ? 'ko' : 'en') : null) || localStorage.getItem('moi-lang') || ((navigator.language || '').toLowerCase().startsWith('ko') ? 'ko' : 'en');
 if (!STRINGS[lang]) lang = 'ko';
 const listeners = new Set();
 
